@@ -223,7 +223,7 @@ def waiting_list(user=Depends(auth.require_roles("admin"))):
         "JOIN table_sessions s ON s.id = m.session_id "
         "JOIN tables t ON t.id = s.table_id "
         "JOIN users u ON u.id = m.customer_id "
-        "LEFT JOIN users hu ON hu.id = s.host_customer_id "
+        "LEFT JOIN users hu ON CAST(hu.id AS TEXT) = CAST(s.host_customer_id AS TEXT) "
         "WHERE m.status = 'pending' AND s.status = 'open' AND t.active = TRUE "
         "  AND t.hotel_id = ? "
         "ORDER BY m.joined_at",

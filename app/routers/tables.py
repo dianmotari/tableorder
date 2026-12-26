@@ -58,9 +58,10 @@ def list_tables(user=Depends(auth.require_roles("admin"))):
         host_name = host_email = None
         guests = []
         if session:
-            if session["host_customer_id"]:
-                h = db.query_one("SELECT name, email FROM users WHERE id = ?",
-                                 (session["host_customer_id"],))
+            host_cid = str(session["host_customer_id"]) if session["host_customer_id"] is not None else None
+            if host_cid:
+                h = db.query_one("SELECT name, email FROM users WHERE CAST(id AS TEXT) = ?",
+                                 (host_cid,))
                 if h:
                     host_name = h["name"] or h["email"]
                     host_email = h["email"]
@@ -68,8 +69,8 @@ def list_tables(user=Depends(auth.require_roles("admin"))):
                 "SELECT u.name, u.email, m.role FROM table_session_members m "
                 "JOIN users u ON u.id = m.customer_id "
                 "WHERE m.session_id = ? AND m.status = 'approved' "
-                "AND (m.customer_id != ? OR ? IS NULL)",
-                (session["id"], session["host_customer_id"], session["host_customer_id"]),
+                "AND (CAST(m.customer_id AS TEXT) != ? OR ? IS NULL)",
+                (session["id"], host_cid, host_cid),
             )
             guests = [{"name": m["name"] or m["email"], "email": m["email"], "role": m["role"]}
                       for m in members]
