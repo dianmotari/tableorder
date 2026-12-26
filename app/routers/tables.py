@@ -40,14 +40,51 @@ def _get_table(token: str):
     )
 
 
-# --- admin: list / add -----------------------------------------------------
+# --- admin: list tables (with host + seated guests) --------------------------
 @router.get("/admin/tables")
 def list_tables(user=Depends(auth.require_roles("admin"))):
-    return db.query_all(
+    rows = db.query_all(
         "SELECT id, name, seats, area, token, status, active "
         "FROM tables WHERE hotel_id = ? AND active = TRUE ORDER BY id",
         (settings.DEFAULT_HOTEL_ID,),
     )
+    result = []
+    for t in rows:
+        session = db.query_one(
+            "SELECT id, host_customer_id FROM table_sessions WHERE table_id = ? AND status = 'open' "
+            "ORDER BY id DESC LIMIT 1",
+            (t["id"],),
+        )
+        host_name = host_email = None
+        guests = []
+        if session:
+            if session["host_customer_id"]:
+                h = db.query_one("SELECT name, email FROM users WHERE id = ?",
+                                 (session["host_customer_id"],))
+                if h:
+                    host_name = h["name"] or h["email"]
+                    host_email = h["email"]
+            members = db.query_all(
+                "SELECT u.name, u.email, m.role FROM table_session_members m "
+                "JOIN users u ON u.id = m.customer_id "
+                "WHERE m.session_id = ? AND m.status = 'approved' "
+                "AND (m.customer_id != ? OR ? IS NULL)",
+                (session["id"], session["host_customer_id"], session["host_customer_id"]),
+            )
+            guests = [{"name": m["name"] or m["email"], "email": m["email"], "role": m["role"]}
+                      for m in members]
+        result.append({
+            "id": t["id"],
+            "name": t["name"],
+            "token": t["token"],
+            "seats": t["seats"],
+            "area": t["area"],
+            "status": t["status"],
+            "host_name": host_name,
+            "host_email": host_email,
+            "guests": guests,
+        })
+    return result
 
 
 @router.post("/admin/tables", status_code=201)

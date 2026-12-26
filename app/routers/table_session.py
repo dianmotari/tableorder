@@ -215,13 +215,24 @@ class ApproveIn(BaseModel):
 
 
 @router.post("/approve")
-def approve(body: ApproveIn, user=Depends(auth.require_roles("customer"))):
+def approve(body: ApproveIn, user=Depends(auth.current_user)):
     target = db.query_one("SELECT * FROM table_session_members WHERE id = ?", (body.member_id,))
     if not target:
         raise HTTPException(status_code=404, detail="Join request not found")
     session = db.query_one("SELECT * FROM table_sessions WHERE id = ?", (target["session_id"],))
-    if not session or _as_int(session["host_customer_id"]) != user["id"]:
-        raise HTTPException(status_code=403, detail="Only the host can approve")
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    # Admin can approve/decline any pending member at their hotel; the host can
+    # approve/decline members of their own session.
+    is_admin = user["role"] == "admin"
+    is_host = _as_int(session["host_customer_id"]) == user["id"]
+    if not (is_admin or is_host):
+        raise HTTPException(status_code=403, detail="Only the host or an admin can approve")
+    if is_admin:
+        t = db.query_one("SELECT id FROM tables WHERE id = ? AND active = TRUE AND hotel_id = ?",
+                         (session["table_id"], settings.DEFAULT_HOTEL_ID))
+        if not t:
+            raise HTTPException(status_code=403, detail="Not your hotel")
     if body.approve:
         db.execute(
             "UPDATE table_session_members SET status = 'approved', "

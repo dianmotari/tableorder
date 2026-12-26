@@ -42,6 +42,7 @@
   <button data-tab="queue" class="active" onclick="tab('queue')">Queue</button>
   <button data-tab="waiters" onclick="tab('waiters')">Waiters</button>
   <button data-tab="tables" onclick="tab('tables')">Tables & QR</button>
+  <button data-tab="waiting-list" onclick="tab('waiting-list')">Waiting List</button>
   <button data-tab="menu" onclick="tab('menu')">Menu</button>
 </nav>
 <main>
@@ -197,16 +198,32 @@ async function viewTables(){
       <input id="t-area" placeholder="Area (e.g. Garden)">
       <button class="primary" onclick="addTable()">Add</button>
     </div><div id="t-err" style="color:#ef4444"></div></div>`));
-  const card=el('<div class="card"><h2>Tables</h2></div>');
-  card.appendChild(el('<table><tr><th>Name</th><th>Seats</th><th>Area</th><th>Status</th><th>Actions</th></tr>'+
-    list.map(t=>`<tr>
-      <td>${esc(t.name)}</td><td>${t.seats??''}</td><td>${esc(t.area)}</td><td>${esc(t.status)}</td>
-      <td>
-        <button onclick="editTablePrompt(${t.id},'${esc(t.name)}',${t.seats??'null'},'${esc(t.area)}','${t.status}')">Edit</button>
-        <button onclick="regenTable(${t.id})">Regenerate QR</button>
-        <button onclick="printOne(${t.id})">Print one</button>
-        <button class="danger" onclick="delTable(${t.id})">Delete</button>
-      </td></tr>`).join('')+'</table>'));
+
+  // Manual seat guest form
+  const seatCard=el('<div class="card"><h2>Manually seat a guest</h2></div>');
+  seatCard.appendChild(el(`<div class="row">
+    <input id="seat-email" placeholder="Guest email">
+    <input id="seat-name" placeholder="Full name (optional)">
+    <select id="seat-table">${list.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
+    <button class="primary" onclick="seatGuest()">Seat guest</button>
+  </div><div id="seat-err" style="color:#ef4444"></div></div>`));
+  v.appendChild(seatCard);
+
+  const card=el('<div class="card"><h2>Tables &amp; Hosts</h2></div>');
+  card.appendChild(el('<table><tr><th>Table</th><th>Seats</th><th>Area</th><th>Status</th><th>Host (name / email)</th><th>Seated guests</th><th>Actions</th></tr>'+
+    list.map(t=>{
+      const host = t.host_name ? `${esc(t.host_name)} ${t.host_email?`(<span class="muted">${esc(t.host_email)}</span>)`:''}` : '<span class="muted">none</span>';
+      const guests = t.guests && t.guests.length ? t.guests.map(g=>`${esc(g.name)} ${g.email?`<span class="muted">(${esc(g.email)})</span>`:''}`).join(', ') : '<span class="muted">none</span>';
+      return `<tr>
+        <td>${esc(t.name)}</td><td>${t.seats??''}</td><td>${esc(t.area)}</td><td>${esc(t.status)}</td>
+        <td>${host}</td><td>${guests}</td>
+        <td>
+          <button onclick="editTablePrompt(${t.id},'${esc(t.name)}',${t.seats??'null'},'${esc(t.area)}','${t.status}')">Edit</button>
+          <button onclick="regenTable(${t.id})">Regenerate QR</button>
+          <button onclick="printOne(${t.id})">Print one</button>
+          <button class="danger" onclick="delTable(${t.id})">Delete</button>
+        </td></tr>`;
+    }).join('')+'</table>'));
   v.appendChild(card);
   const top=el('<div class="card"><button onclick="printAll()">Print All QR</button></div>');
   v.insertBefore(top, card);
@@ -215,6 +232,18 @@ async function addTable(){
   const seats=$('t-seats').value.trim();
   try{ await api('/admin/tables','POST',{name:$('t-name').value.trim(),seats:seats?parseInt(seats):null,area:$('t-area').value.trim()||null}); viewTables(); }
   catch(e){ $('t-err').textContent=e.message; }
+}
+async function seatGuest(){
+  const btn=$('seat-table'); const err=$('seat-err');
+  if(!btn){ err.textContent='No tables available'; return; }
+  try{
+    await api('/admin/tables/'+btn.value+'/seat-guest','POST',{
+      email:$('seat-email').value.trim(),
+      full_name:$('seat-name').value.trim()||null,
+    });
+    $('seat-email').value=''; $('seat-name').value='';
+    viewTables();
+  }catch(e){ err.textContent=e.message; }
 }
 async function editTablePrompt(id,name,seats,area,status){
   const n=prompt('Name',name); if(n===null) return;
@@ -228,6 +257,38 @@ async function delTable(id){ if(!confirm('Delete this table?')) return;
   try{ await api('/admin/tables/'+id,'DELETE'); viewTables(); }catch(e){ alert(e.message); } }
 function printOne(id){ window.open('/admin/tables/'+id+'/print','_blank'); }
 function printAll(){ window.open('/admin/tables/print/all','_blank'); }
+
+// ---------- waiting list tab ----------
+async function viewWaitingList(){
+  const list=await api('/admin/waiting-list');
+  const v=$('view'); v.innerHTML='';
+  v.appendChild(el(`<div class="card"><h2>Waiting List (pending guests)</h2>
+    <p class="muted">Guests who have joined a table but are waiting for host approval.
+    Admit or Reject them directly below.</p>
+    <div id="wl"></div></div>`));
+  const wl=$('wl');
+  if(!list.length){ wl.innerHTML='<p class="muted">No guests waiting.</p>'; return; }
+  wl.appendChild(el('<table><tr><th>Guest</th><th>Table</th><th>Host</th><th>Joined</th><th>Actions</th></tr>'+
+    list.map(w=>{
+      const host = w.host_name ? `${esc(w.host_name)} ${w.host_email?`(<span class="muted">${esc(w.host_email)}</span>)`:''}` : '<span class="muted">none</span>';
+      return `<tr>
+        <td>${esc(w.guest_name||w.guest_email)} <span class="muted">(${esc(w.guest_email)})</span></td>
+        <td>${esc(w.table_name)}</td><td>${host}</td>
+        <td class="muted">${esc(w.joined_at||'')}</td>
+        <td>
+          <button class="primary" onclick="admitGuest(${w.member_id})">Admit</button>
+          <button class="danger" onclick="rejectGuest(${w.member_id})">Reject</button>
+        </td></tr>`;
+    }).join('')+'</table>'));
+}
+async function admitGuest(memberId){
+  try{ await api('/admin/waiting-list/'+memberId+'/admit','POST'); viewWaitingList(); viewTables(); }
+  catch(e){ alert(e.message); }
+}
+async function rejectGuest(memberId){
+  try{ await api('/admin/waiting-list/'+memberId+'/reject','POST'); viewWaitingList(); viewTables(); }
+  catch(e){ alert(e.message); }
+}
 
 // ---------- menu tab ----------
 async function viewMenu(){
@@ -323,6 +384,7 @@ async function render(){
     if(currentTab==='queue') await viewQueue();
     else if(currentTab==='waiters') await viewWaiters();
     else if(currentTab==='tables') await viewTables();
+    else if(currentTab==='waiting-list') await viewWaitingList();
     else if(currentTab==='menu') await viewMenu();
   }catch(e){ /* ignore transient polling errors */ }
 }

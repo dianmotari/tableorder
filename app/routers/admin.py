@@ -207,3 +207,162 @@ def audit(user=Depends(auth.require_roles("admin"))):
         "WHERE hotel_id = ? ORDER BY id DESC LIMIT 100",
         (settings.DEFAULT_HOTEL_ID,),
     )
+
+
+# --- waiting list: all pending guests awaiting host approval -----------------
+@router.get("/waiting-list")
+def waiting_list(user=Depends(auth.require_roles("admin"))):
+    """Every guest with status 'pending' at an open table session, with the
+    table they are waiting for and the session's host."""
+    rows = db.query_all(
+        "SELECT m.id AS member_id, m.customer_id, m.session_id, m.joined_at, "
+        "       s.table_id, t.name AS table_name, s.host_customer_id, "
+        "       u.name AS guest_name, u.email AS guest_email, "
+        "       hu.name AS host_name, hu.email AS host_email "
+        "FROM table_session_members m "
+        "JOIN table_sessions s ON s.id = m.session_id "
+        "JOIN tables t ON t.id = s.table_id "
+        "JOIN users u ON u.id = m.customer_id "
+        "LEFT JOIN users hu ON hu.id = s.host_customer_id "
+        "WHERE m.status = 'pending' AND s.status = 'open' AND t.active = TRUE "
+        "  AND t.hotel_id = ? "
+        "ORDER BY m.joined_at",
+        (settings.DEFAULT_HOTEL_ID,),
+    )
+    return rows
+
+
+class WaitingActionIn(BaseModel):
+    pass  # body not used; kept for future extensions
+
+
+@router.post("/waiting-list/{member_id}/admit")
+def admit_waiting(member_id: int, user=Depends(auth.require_roles("admin"))):
+    """Admin override: approve a pending guest, bypassing the host."""
+    target = db.query_one(
+        "SELECT m.id, m.session_id, s.table_id, t.name AS table_name "
+        "FROM table_session_members m "
+        "JOIN table_sessions s ON s.id = m.session_id "
+        "JOIN tables t ON t.id = s.table_id "
+        "WHERE m.id = ? AND m.status = 'pending' AND s.status = 'open' "
+        "  AND t.hotel_id = ?",
+        (member_id, settings.DEFAULT_HOTEL_ID),
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Pending join request not found")
+    db.execute(
+        "UPDATE table_session_members SET status = 'approved', "
+        "paid_by_customer_id = COALESCE(paid_by_customer_id, customer_id) WHERE id = ?",
+        (member_id,),
+    )
+    db.execute(
+        "INSERT INTO audit_log (hotel_id, actor_id, action, detail, created_at) "
+        "VALUES (?, ?, 'admin_admit_guest', ?, ?)",
+        (settings.DEFAULT_HOTEL_ID, user["id"],
+         f"member {member_id} table {target['table_id']}", auth.now_iso()),
+    )
+    return {"ok": True}
+
+
+@router.post("/waiting-list/{member_id}/reject")
+def reject_waiting(member_id: int, user=Depends(auth.require_roles("admin"))):
+    """Admin override: decline a pending guest, bypassing the host."""
+    target = db.query_one(
+        "SELECT m.id, m.session_id, s.table_id, t.name AS table_name "
+        "FROM table_session_members m "
+        "JOIN table_sessions s ON s.id = m.session_id "
+        "JOIN tables t ON t.id = s.table_id "
+        "WHERE m.id = ? AND m.status = 'pending' AND s.status = 'open' "
+        "  AND t.hotel_id = ?",
+        (member_id, settings.DEFAULT_HOTEL_ID),
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Pending join request not found")
+    db.execute("UPDATE table_session_members SET status = 'declined' WHERE id = ?",
+               (member_id,))
+    db.execute(
+        "INSERT INTO audit_log (hotel_id, actor_id, action, detail, created_at) "
+        "VALUES (?, ?, 'admin_reject_guest', ?, ?)",
+        (settings.DEFAULT_HOTEL_ID, user["id"],
+         f"member {member_id} table {target['table_id']}", auth.now_iso()),
+    )
+    return {"ok": True}
+
+
+# --- manual add: seat a guest directly at a table ----------------------------
+class SeatGuestIn(BaseModel):
+    email: str
+    full_name: str | None = None
+
+
+@router.post("/tables/{table_id}/seat-guest")
+def seat_guest(table_id: int, body: SeatGuestIn, user=Depends(auth.require_roles("admin"))):
+    """Manually add/seat a guest at a table as an approved member (no host
+    approval needed). Creates the customer user/profile if missing."""
+    table = db.query_one(
+        "SELECT id FROM tables WHERE id = ? AND active = TRUE AND hotel_id = ?",
+        (table_id, settings.DEFAULT_HOTEL_ID),
+    )
+    if not table:
+        raise HTTPException(status_code=404, detail="Table not found")
+
+    email = body.email.strip().lower()
+    full_name = (body.full_name or "").strip() or email
+
+    # Find or create the customer user.
+    u = db.query_one("SELECT id FROM users WHERE LOWER(email) = ?", (email,))
+    if u:
+        uid = u["id"]
+        db.execute("UPDATE users SET role = 'customer' WHERE id = ? AND role != 'admin'", (uid,))
+    else:
+        uid = db.execute_returning_id(
+            "INSERT INTO users (hotel_id, role, email, name, active, created_at) "
+            "VALUES (?, 'customer', ?, ?, TRUE, ?)",
+            (settings.DEFAULT_HOTEL_ID, email, full_name, auth.now_iso()),
+        )
+
+    # Ensure a customers profile row exists.
+    if not db.query_one("SELECT id FROM customers WHERE email = ?", (email,)):
+        db.execute(
+            "INSERT INTO customers (email, full_name, phone, created_at) "
+            "VALUES (?, ?, '', ?)",
+            (email, full_name, auth.now_iso()),
+        )
+
+    # Open (or reuse) the open session for this table.
+    session = db.query_one(
+        "SELECT id, host_customer_id FROM table_sessions WHERE table_id = ? AND status = 'open' "
+        "ORDER BY id DESC LIMIT 1",
+        (table_id,),
+    )
+    if not session:
+        now = auth.now_iso()
+        sid = db.execute_returning_id(
+            "INSERT INTO table_sessions (hotel_id, table_id, host_customer_id, status, created_at, opened_at) "
+            "VALUES (?, ?, NULL, 'open', ?, ?)",
+            (settings.DEFAULT_HOTEL_ID, table_id, now, now),
+        )
+        session = db.query_one("SELECT id, host_customer_id FROM table_sessions WHERE id = ?", (sid,))
+
+    # Seat as an approved guest.
+    existing = db.query_one(
+        "SELECT id FROM table_session_members WHERE session_id = ? AND customer_id = ?",
+        (session["id"], uid),
+    )
+    if existing:
+        db.execute("UPDATE table_session_members SET status = 'approved', role = 'guest' WHERE id = ?",
+                   (existing["id"],))
+    else:
+        db.execute(
+            "INSERT INTO table_session_members (session_id, customer_id, role, status, paid_by_customer_id, joined_at) "
+            "VALUES (?, ?, 'guest', 'approved', ?, ?)",
+            (session["id"], uid, uid, auth.now_iso()),
+        )
+
+    db.execute(
+        "INSERT INTO audit_log (hotel_id, actor_id, action, detail, created_at) "
+        "VALUES (?, ?, 'admin_seat_guest', ?, ?)",
+        (settings.DEFAULT_HOTEL_ID, user["id"],
+         f"guest {email} table {table_id}", auth.now_iso()),
+    )
+    return {"ok": True, "session_id": session["id"], "customer_id": uid}
