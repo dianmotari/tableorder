@@ -30,6 +30,8 @@
   .badge { padding:2px 8px; border-radius:999px; font-size:12px; }
   .free { background:#dcfce7; } .busy { background:#fef3c7; } .off_duty { background:#e5e7eb; }
   .hidden { display:none; }
+  .tab-panel { display:none; }
+  .tab-panel.active { display:block; }
 </style>
 </head>
 <body>
@@ -46,7 +48,11 @@
   <button data-tab="menu" onclick="tab('menu')">Menu</button>
 </nav>
 <main>
-  <div id="view"></div>
+  <div id="panel-queue" class="tab-panel active"></div>
+  <div id="panel-waiters" class="tab-panel"></div>
+  <div id="panel-tables" class="tab-panel"></div>
+  <div id="panel-waiting-list" class="tab-panel"></div>
+  <div id="panel-menu" class="tab-panel"></div>
 </main>
 
 <script>
@@ -66,6 +72,7 @@ let currentTab = 'queue';
 function tab(name){
   currentTab = name;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
+  document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active', p.id === 'panel-'+name));
   render();
 }
 
@@ -97,12 +104,12 @@ function beep(){ try{ audioCtx=audioCtx||new (window.AudioContext||window.webkit
   o.frequency.value=880; g.gain.value=0.1; o.start(); o.stop(audioCtx.currentTime+0.15);}catch(e){} }
 
 async function viewQueue(){
+  const v=$('panel-queue'); v.innerHTML='';
   const b = await api('/admin/board');
   const current = new Set(b.waiting.map(w=>w.table_id));
   let hasNew=false; for(const id of current) if(!knownWaiting.has(id)) hasNew=true;
   knownWaiting=current; if(hasNew) beep();
 
-  const v=$('view'); v.innerHTML='';
   v.appendChild(el('<div class="grid"><div></div><div></div></div>'));
   const left=v.firstChild, right=v.lastChild;
 
@@ -143,8 +150,8 @@ async function assign(tableId){
 
 // ---------- waiters tab ----------
 async function viewWaiters(){
+  const v=$('panel-waiters'); v.innerHTML='';
   const list=await api('/admin/waiters');
-  const v=$('view'); v.innerHTML='';
   v.appendChild(el(`<div class="card"><h2>Add waiter</h2>
     <div class="row">
       <input id="w-name" placeholder="Name"><input id="w-email" placeholder="Email">
@@ -189,8 +196,8 @@ async function delWaiter(id){ if(!confirm('Delete this waiter?')) return;
 
 // ---------- tables tab ----------
 async function viewTables(){
+  const v=$('panel-tables'); v.innerHTML='';
   const list=await api('/admin/tables');
-  const v=$('view'); v.innerHTML='';
   v.appendChild(el(`<div class="card"><h2>Add table</h2>
     <div class="row">
       <input id="t-name" placeholder="Name (e.g. Table 7)">
@@ -260,8 +267,8 @@ function printAll(){ window.open('/admin/tables/print/all','_blank'); }
 
 // ---------- waiting list tab ----------
 async function viewWaitingList(){
+  const v=$('panel-waiting-list'); v.innerHTML='';
   const list=await api('/admin/waiting-list');
-  const v=$('view'); v.innerHTML='';
   v.appendChild(el(`<div class="card"><h2>Waiting List (pending guests)</h2>
     <p class="muted">Guests who have joined a table but are waiting for host approval.
     Admit or Reject them directly below.</p>
@@ -292,8 +299,8 @@ async function rejectGuest(memberId){
 
 // ---------- menu tab ----------
 async function viewMenu(){
+  const v=$('panel-menu'); v.innerHTML='';
   const [cats, items] = await Promise.all([api('/admin/categories'), api('/admin/menu')]);
-  const v=$('view'); v.innerHTML='';
 
   // Categories
   const cc=el(`<div class="card"><h2>Categories</h2>
