@@ -66,12 +66,14 @@ def list_tables(user=Depends(auth.require_roles("admin"))):
                     host_name = h["name"] or h["email"]
                     host_email = h["email"]
             members = db.query_all(
-                "SELECT u.name, u.email, m.role FROM table_session_members m "
+                "SELECT u.name, u.email, m.customer_id, m.role FROM table_session_members m "
                 "JOIN users u ON u.id = m.customer_id "
-                "WHERE m.session_id = ? AND m.status = 'approved' "
-                "AND (CAST(m.customer_id AS TEXT) != ? OR ? IS NULL)",
-                (session["id"], host_cid, host_cid),
+                "WHERE m.session_id = ? AND m.status = 'approved'",
+                (session["id"],),
             )
+            # Exclude the host (if any) from the guest list.
+            if host_cid is not None:
+                members = [m for m in members if str(m["customer_id"]) != host_cid]
             guests = [{"name": m["name"] or m["email"], "email": m["email"], "role": m["role"]}
                       for m in members]
         result.append({

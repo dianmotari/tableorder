@@ -197,8 +197,9 @@ async function delWaiter(id){ if(!confirm('Delete this waiter?')) return;
 // ---------- tables tab ----------
 async function viewTables(){
   const v=$('panel-tables'); v.innerHTML='';
-  const list=await api('/admin/tables');
-  v.appendChild(el(`<div class="card"><h2>Add table</h2>
+  try {
+    const list=await api('/admin/tables');
+    v.appendChild(el(`<div class="card"><h2>Add table</h2>
     <div class="row">
       <input id="t-name" placeholder="Name (e.g. Table 7)">
       <input id="t-seats" type="number" placeholder="Seats">
@@ -237,6 +238,9 @@ async function viewTables(){
   v.appendChild(card);
   const top=el('<div class="card"><button onclick="printAll()">Print All QR</button></div>');
   v.insertBefore(top, card);
+  } catch(e) {
+    v.innerHTML = '<div class="card" style="color:#ef4444">' + e.message + '</div>';
+  }
 }
 async function addTable(){
   const seats=$('t-seats').value.trim();
