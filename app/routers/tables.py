@@ -51,7 +51,7 @@ def list_tables(user=Depends(auth.require_roles("admin"))):
     result = []
     for t in rows:
         session = db.query_one(
-            "SELECT id, host_customer_id FROM table_sessions WHERE table_id = ? AND status = 'open' "
+            "SELECT id, status, host_customer_id FROM table_sessions WHERE table_id = ? AND status = 'open' "
             "ORDER BY id DESC LIMIT 1",
             (t["id"],),
         )
@@ -81,6 +81,8 @@ def list_tables(user=Depends(auth.require_roles("admin"))):
             "seats": t["seats"],
             "area": t["area"],
             "status": t["status"],
+            "session_status": session["status"] if session else None,
+            "session_id": session["id"] if session else None,
             "host_name": host_name,
             "host_email": host_email,
             "guests": guests,

@@ -366,3 +366,36 @@ def seat_guest(table_id: int, body: SeatGuestIn, user=Depends(auth.require_roles
          f"guest {email} table {table_id}", auth.now_iso()),
     )
     return {"ok": True, "session_id": session["id"], "customer_id": uid}
+
+
+# --- admin close table: close any open session at a table -------------------
+class CloseTableIn(BaseModel):
+    pass
+
+
+@router.post("/tables/{table_id}/close")
+def close_table(table_id: int, user=Depends(auth.require_roles("admin"))):
+    """Close any open session at a table, returning it to free status."""
+    table = db.query_one(
+        "SELECT id FROM tables WHERE id = ? AND active = TRUE AND hotel_id = ?",
+        (table_id, settings.DEFAULT_HOTEL_ID),
+    )
+    if not table:
+        raise HTTPException(status_code=404, detail="Table not found")
+    session = db.query_one(
+        "SELECT id, status FROM table_sessions WHERE table_id = ? AND status = 'open' "
+        "ORDER BY id DESC LIMIT 1",
+        (table_id,),
+    )
+    if not session:
+        raise HTTPException(status_code=400, detail="No open session at this table")
+    db.execute("UPDATE table_sessions SET status = 'closed', closed_at = ? WHERE id = ?",
+               (auth.now_iso(), session["id"]))
+    db.execute("UPDATE tables SET status = 'free' WHERE id = ?", (table_id,))
+    db.execute(
+        "INSERT INTO audit_log (hotel_id, actor_id, action, detail, created_at) "
+        "VALUES (?, ?, 'admin_close_table', ?, ?)",
+        (settings.DEFAULT_HOTEL_ID, user["id"],
+         f"table {table_id} session {session['id']}", auth.now_iso()),
+    )
+    return {"ok": True, "session_id": session["id"]}

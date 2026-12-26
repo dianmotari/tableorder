@@ -217,17 +217,20 @@ async function viewTables(){
   v.appendChild(seatCard);
 
   const card=el('<div class="card"><h2>Tables &amp; Hosts</h2></div>');
-  card.appendChild(el('<table><tr><th>Table</th><th>Seats</th><th>Area</th><th>Status</th><th>Host (name / email)</th><th>Seated guests</th><th>Actions</th></tr>'+
+  card.appendChild(el('<table><tr><th>Table</th><th>Seats</th><th>Area</th><th>Status</th><th>Session</th><th>Host (name / email)</th><th>Seated guests</th><th>Actions</th></tr>'+
     list.map(t=>{
       const host = t.host_name ? `${esc(t.host_name)} ${t.host_email?`(<span class="muted">${esc(t.host_email)}</span>)`:''}` : '<span class="muted">none</span>';
       const guests = t.guests && t.guests.length ? t.guests.map(g=>`${esc(g.name)} ${g.email?`<span class="muted">(${esc(g.email)})</span>`:''}`).join(', ') : '<span class="muted">none</span>';
+      const sessStatus = t.session_status ? `<span class="badge">${esc(t.session_status)}</span>` : '<span class="muted">—</span>';
+      const closeBtn = t.session_status === 'open' ? `<button class="danger small" onclick="closeTable(${t.id})">Close table</button>` : '';
       return `<tr>
         <td>${esc(t.name)}</td><td>${t.seats??''}</td><td>${esc(t.area)}</td><td>${esc(t.status)}</td>
-        <td>${host}</td><td>${guests}</td>
+        <td>${host}</td><td>${guests}</td><td>${sessStatus}</td>
         <td>
           <button onclick="editTablePrompt(${t.id},'${esc(t.name)}',${t.seats??'null'},'${esc(t.area)}','${t.status}')">Edit</button>
           <button onclick="regenTable(${t.id})">Regenerate QR</button>
           <button onclick="printOne(${t.id})">Print one</button>
+          ${closeBtn}
           <button class="danger" onclick="delTable(${t.id})">Delete</button>
         </td></tr>`;
     }).join('')+'</table>'));
@@ -251,6 +254,13 @@ async function seatGuest(){
     $('seat-email').value=''; $('seat-name').value='';
     viewTables();
   }catch(e){ err.textContent=e.message; }
+}
+async function closeTable(tableId){
+  if(!confirm('Close this table? This will end the active session and return the table to free.')) return;
+  try{
+    await api('/admin/tables/'+tableId+'/close','POST');
+    viewTables();
+  }catch(e){ alert(e.message); }
 }
 async function editTablePrompt(id,name,seats,area,status){
   const n=prompt('Name',name); if(n===null) return;

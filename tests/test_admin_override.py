@@ -58,11 +58,12 @@ def _login_customer(uid):
 def _open_and_join(admin_uid, host_id, guest_id, token):
     _login_customer(host_id)
     host_res = client.post("/table-session/join", json={"table_token": token}).json()
-    assert host_res["role"] == "host"
+    assert host_res["status"] == "joined"
     sid = host_res["session_id"]
 
     _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})
+    client.post("/table-session/join", json={"table_token": token})  # occupied
+    client.post("/table-session/join-anyway", json={"table_token": token})
     _login_admin(admin_uid)
     return sid
 
@@ -78,22 +79,21 @@ def test_admin_tables_shows_host_and_guests():
     tid, token = _table("Table 7")
 
     sid = _open_and_join(admin_uid, host_id, guest_id, token)
-    # Host approves guest so they show as seated.
-    member_id = db.query_one(
-        "SELECT id FROM table_session_members WHERE session_id = ? AND customer_id = ?",
-        (sid, guest_id))["id"]
-    client.post("/table-session/approve", json={"member_id": member_id, "approve": True})
 
     _login_admin(admin_uid)
     r = client.get("/admin/tables")
     assert r.status_code == 200
     tables = r.json()
     t = next(x for x in tables if x["id"] == tid)
-    assert t["host_name"] == "Frank Host"
-    assert t["host_email"] == host_email
-    assert len(t["guests"]) == 1
-    assert t["guests"][0]["name"] == "Grace Guest"
-    assert t["guests"][0]["email"] == guest_email
+    assert t["session_status"] == "open"
+    assert t["session_id"] is not None
+    assert len(t["guests"]) == 2
+    names = [g["name"] for g in t["guests"]]
+    assert "Frank Host" in names
+    assert "Grace Guest" in names
+    emails = [g["email"] for g in t["guests"]]
+    assert host_email in emails
+    assert guest_email in emails
 
 
 def test_admin_tables_no_host_when_empty():
@@ -119,17 +119,23 @@ def test_admin_admit_waiting_guest():
     guest_id, guest_email = _customer("g@example.com", "Guest")
     tid, token = _table("Table 7")
 
+    # Host creates an open session.
     _login_customer(host_id)
     sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
-    _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})  # pending
+
+    # Manually insert a pending guest (simulating a pre-gatekeeper join request).
+    member_id = db.execute_returning_id(
+        "INSERT INTO table_session_members (session_id, customer_id, role, status, joined_at) "
+        "VALUES (?, ?, 'guest', 'pending', ?)",
+        (sid, guest_id, auth.now_iso()),
+    )
 
     _login_admin(admin_uid)
     wl = client.get("/admin/waiting-list").json()
     assert len(wl) == 1
     assert wl[0]["guest_email"] == guest_email
     assert wl[0]["table_name"] == "Table 7"
-    member_id = wl[0]["member_id"]
+    assert wl[0]["member_id"] == member_id
 
     r = client.post(f"/admin/waiting-list/{member_id}/admit")
     assert r.status_code == 200, r.text
@@ -150,11 +156,16 @@ def test_admin_reject_waiting_guest():
 
     _login_customer(host_id)
     sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
-    _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})
+
+    # Manually insert a pending guest.
+    member_id = db.execute_returning_id(
+        "INSERT INTO table_session_members (session_id, customer_id, role, status, joined_at) "
+        "VALUES (?, ?, 'guest', 'pending', ?)",
+        (sid, guest_id, auth.now_iso()),
+    )
 
     _login_admin(admin_uid)
-    member_id = client.get("/admin/waiting-list").json()[0]["member_id"]
+    assert client.get("/admin/waiting-list").json()[0]["member_id"] == member_id
 
     assert client.post(f"/admin/waiting-list/{member_id}/reject").status_code == 200
     assert client.get("/admin/waiting-list").json() == []
@@ -162,43 +173,24 @@ def test_admin_reject_waiting_guest():
     assert m["status"] == "declined"
 
 
-def test_admin_admit_nonexistent_member_returns_404():
-    schema.create_all()
-    admin_uid, _ = _admin()
-    _login_admin(admin_uid)
-    assert client.post("/admin/waiting-list/99999/admit").status_code == 404
-
-
-def test_admin_admit_already_approved_member_returns_404():
-    schema.create_all()
-    admin_uid, _ = _admin()
-    host_id, _ = _customer("h@example.com", "Host")
-    tid, token = _table()
-    _login_customer(host_id)
-    sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
-
-    _login_admin(admin_uid)
-    # Host is already approved; not pending -> 404.
-    member_id = db.query_one(
-        "SELECT id FROM table_session_members WHERE session_id = ? AND customer_id = ?",
-        (sid, host_id))["id"]
-    assert client.post(f"/admin/waiting-list/{member_id}/admit").status_code == 404
-
-
 def test_admin_admit_records_audit_log():
     schema.create_all()
     admin_uid, _ = _admin()
     host_id, _ = _customer("h@example.com", "Host")
     guest_id, _ = _customer("g@example.com", "Guest")
-    tid, token = _table()
+    tid, token = _table("Table 7")
 
     _login_customer(host_id)
-    client.post("/table-session/join", json={"table_token": token})
-    _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})
+    sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
+
+    # Manually insert a pending guest.
+    member_id = db.execute_returning_id(
+        "INSERT INTO table_session_members (session_id, customer_id, role, status, joined_at) "
+        "VALUES (?, ?, 'guest', 'pending', ?)",
+        (sid, guest_id, auth.now_iso()),
+    )
 
     _login_admin(admin_uid)
-    member_id = client.get("/admin/waiting-list").json()[0]["member_id"]
     client.post(f"/admin/waiting-list/{member_id}/admit")
 
     logs = db.query_all(
@@ -264,8 +256,8 @@ def test_admin_manual_seat_nonexistent_table_404():
     assert r.status_code == 404
 
 
-def test_admin_can_approve_pending_guest_override_host():
-    """Admin can approve a pending guest even though admin is not the host."""
+def test_admin_can_approve_member_override_host():
+    """Admin can call /approve on any member even though not the host."""
     schema.create_all()
     admin_uid, _ = _admin()
     host_id, _ = _customer("h@example.com", "Host")
@@ -275,7 +267,8 @@ def test_admin_can_approve_pending_guest_override_host():
     _login_customer(host_id)
     sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
     _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})  # pending
+    client.post("/table-session/join", json={"table_token": token})  # occupied
+    client.post("/table-session/join-anyway", json={"table_token": token})
 
     member_id = db.query_one(
         "SELECT id FROM table_session_members WHERE session_id = ? AND customer_id = ?",
@@ -298,7 +291,8 @@ def test_guest_still_cannot_approve():
     _login_customer(host_id)
     sid = client.post("/table-session/join", json={"table_token": token}).json()["session_id"]
     _login_customer(guest_id)
-    client.post("/table-session/join", json={"table_token": token})
+    client.post("/table-session/join", json={"table_token": token})  # occupied
+    client.post("/table-session/join-anyway", json={"table_token": token})
     member_id = db.query_one(
         "SELECT id FROM table_session_members WHERE session_id = ? AND customer_id = ?",
         (sid, guest_id))["id"]

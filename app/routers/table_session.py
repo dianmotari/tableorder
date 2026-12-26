@@ -1,9 +1,12 @@
-"""Table Session system: host approval, shared members, split billing, chat.
+"""Table Session system: open joining, shared members, split billing, chat.
 
-A table has at most one OPEN session. The first customer to open the table (with
-a complete profile) becomes the HOST; later customers join as GUESTS and must be
-approved by the host. Approved members share the table's orders, can cover each
-other's bills ("pay for"), chat, and settle (close the session once all paid).
+A table has at most one OPEN session. Any customer who scans the table QR
+joins immediately as an approved member - no host approval gate. If the table
+already has an active session with other members, the joiner is told the table
+is occupied and can confirm to join anyway.
+
+Approved members share the table's orders, can cover each other's bills
+("pay for"), chat, and settle (close the session once all paid).
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -76,10 +79,32 @@ def _as_int(value):
 
 def _customer_info(customer_id: int):
     return db.query_one(
-        "SELECT c.full_name, c.phone FROM customers c JOIN users u ON u.email = c.email "
+        "SELECT c.full_name, c.email FROM customers c JOIN users u ON u.email = c.email "
         "WHERE u.id = ?",
         (_as_int(customer_id),),
+)
+
+
+def _session_members(session_id: int):
+    """All approved members of a session with name/email/subtotal."""
+    rows = db.query_all(
+        "SELECT m.customer_id, m.role, m.status, m.paid_by_customer_id, "
+        "c.full_name, c.email FROM table_session_members m "
+        "JOIN users u ON u.id = m.customer_id "
+        "LEFT JOIN customers c ON c.email = u.email "
+        "WHERE m.session_id = ? AND m.status = 'approved' ORDER BY m.id",
+        (session_id,),
     )
+    out = []
+    for r in rows:
+        out.append({
+            "customer_id": r["customer_id"],
+            "full_name": r["full_name"] or r["email"],
+            "email": r["email"],
+            "paid_by_customer_id": r["paid_by_customer_id"],
+            "subtotal": _subtotal(session_id, r["customer_id"]),
+        })
+    return out
 
 
 def _subtotal(session_id: int, customer_id: int) -> int:
@@ -118,40 +143,60 @@ def join(body: JoinIn, user=Depends(auth.require_roles("customer"))):
     session = _open_session(table["id"])
     existing = _member(session["id"], user["id"])
     if existing:
-        host = _customer_info(session["host_customer_id"]) if session["host_customer_id"] else None
+        # Already a member - just join in.
         return {
             "session_id": session["id"],
-            "role": existing["role"],
-            "status": existing["status"],
-            "host_name": (host or {}).get("full_name"),
+            "status": "joined",
+            "members": _session_members(session["id"]),
         }
 
-    # First member of a hostless session becomes the host.
-    any_member = db.query_one(
-        "SELECT id FROM table_session_members WHERE session_id = ? LIMIT 1", (session["id"],))
-    if not session["host_customer_id"] and not any_member:
-        db.execute("UPDATE table_sessions SET host_customer_id = ? WHERE id = ?",
-                   (user["id"], session["id"]))
-        db.execute(
-            "INSERT INTO table_session_members (session_id, customer_id, role, status, paid_by_customer_id, joined_at) "
-            "VALUES (?, ?, 'host', 'approved', ?, ?)",
-            (session["id"], user["id"], user["id"], _now()),
-        )
-        return {"session_id": session["id"], "role": "host", "status": "approved", "host_name": None}
-
-    # Otherwise join as a pending guest.
-    db.execute(
-        "INSERT INTO table_session_members (session_id, customer_id, role, status, joined_at) "
-        "VALUES (?, ?, 'guest', 'pending', ?)",
-        (session["id"], user["id"], _now()),
+    # Check if the session already has other members (occupied table).
+    others = db.query_all(
+        "SELECT m.customer_id FROM table_session_members m "
+        "WHERE m.session_id = ? AND m.status = 'approved' AND m.customer_id != ?",
+        (session["id"], user["id"]),
     )
-    host = _customer_info(session["host_customer_id"]) if session["host_customer_id"] else None
+    if others:
+        # Table is occupied - report current guests, let the frontend prompt.
+        member_rows = _session_members(session["id"])
+        return {
+            "session_id": session["id"],
+            "status": "occupied",
+            "members": member_rows,
+        }
+
+    # First customer at this table - joins immediately as an approved member.
+    db.execute(
+        "INSERT INTO table_session_members (session_id, customer_id, role, status, paid_by_customer_id, joined_at) "
+        "VALUES (?, ?, 'guest', 'approved', ?, ?)",
+        (session["id"], user["id"], user["id"], _now()),
+    )
     return {
         "session_id": session["id"],
-        "role": "guest",
-        "status": "pending",
-        "host_name": (host or {}).get("full_name"),
+        "status": "joined",
+        "members": _session_members(session["id"]),
     }
+
+
+class JoinAnywayIn(BaseModel):
+    table_token: str
+
+
+@router.post("/join-anyway")
+def join_anyway(body: JoinAnywayIn, user=Depends(auth.require_roles("customer"))):
+    """Confirm joining an occupied table - adds the user as an approved member."""
+    _require_profile(user)
+    table = _table_by_token(body.table_token)
+    session = _open_session(table["id"])
+    existing = _member(session["id"], user["id"])
+    if existing:
+        return {"session_id": session["id"], "status": "joined"}
+    db.execute(
+        "INSERT INTO table_session_members (session_id, customer_id, role, status, paid_by_customer_id, joined_at) "
+        "VALUES (?, ?, 'guest', 'approved', ?, ?)",
+        (session["id"], user["id"], user["id"], _now()),
+    )
+    return {"session_id": session["id"], "status": "joined"}
 
 
 # --- state -----------------------------------------------------------------
@@ -165,31 +210,9 @@ def state(token: str, user=Depends(auth.require_roles("customer"))):
     if not session:
         return {"session": None, "members": [], "pending": [], "messages": [], "is_host": False}
 
-    rows = db.query_all(
-        "SELECT m.id AS member_id, m.customer_id, m.role, m.status, m.paid_by_customer_id, "
-        "c.full_name, c.phone FROM table_session_members m "
-        "JOIN users u ON u.id = m.customer_id "
-        "LEFT JOIN customers c ON c.email = u.email "
-        "WHERE m.session_id = ? ORDER BY m.id",
-        (session["id"],),
-    )
-    members, pending = [], []
-    for r in rows:
-        if r["status"] == "pending":
-            pending.append({"member_id": r["member_id"], "customer_id": r["customer_id"],
-                            "full_name": r["full_name"]})
-            continue
-        if r["status"] != APPROVED:
-            continue
-        paid_by = r["paid_by_customer_id"] or r["customer_id"]
-        members.append({
-            "customer_id": r["customer_id"],
-            "full_name": r["full_name"],
-            "phone": r["phone"],
-            "subtotal": _subtotal(session["id"], r["customer_id"]),
-            "paid_by_customer_id": paid_by,
-            "is_me": r["customer_id"] == user["id"],
-        })
+    members = _session_members(session["id"])
+    for m in members:
+        m["is_me"] = m["customer_id"] == user["id"]
 
     messages = db.query_all(
         "SELECT tm.id, tm.customer_id, tm.message, tm.created_at, c.full_name "
@@ -202,13 +225,13 @@ def state(token: str, user=Depends(auth.require_roles("customer"))):
         "session": {"id": session["id"], "table_id": session["table_id"],
                     "host_customer_id": session["host_customer_id"]},
         "members": members,
-        "pending": pending,
+        "pending": [],
         "messages": messages,
-        "is_host": _as_int(session["host_customer_id"]) == user["id"],
+        "is_host": False,
     }
 
 
-# --- host approve/decline --------------------------------------------------
+# --- host approve/decline (kept for admin override / backward compat) -------
 class ApproveIn(BaseModel):
     member_id: int
     approve: bool = True
@@ -222,8 +245,6 @@ def approve(body: ApproveIn, user=Depends(auth.current_user)):
     session = db.query_one("SELECT * FROM table_sessions WHERE id = ?", (target["session_id"],))
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    # Admin can approve/decline any pending member at their hotel; the host can
-    # approve/decline members of their own session.
     is_admin = user["role"] == "admin"
     is_host = _as_int(session["host_customer_id"]) == user["id"]
     if not (is_admin or is_host):
@@ -261,7 +282,6 @@ def pay_for(body: PayForIn, user=Depends(auth.require_roles("customer"))):
     )
     if not target:
         raise HTTPException(status_code=404, detail="Member not at this table")
-    # Toggle: if I was covering them, reset to themselves; else I cover them.
     if target["paid_by_customer_id"] == user["id"]:
         db.execute("UPDATE table_session_members SET paid_by_customer_id = ? WHERE id = ?",
                    (target["customer_id"], target["id"]))
@@ -287,7 +307,6 @@ def checkout(body: CheckoutIn, user=Depends(auth.require_roles("customer"))):
             (session["id"],),
         )
     else:
-        # My orders + orders of members whose paid_by is me.
         orders = db.query_all(
             "SELECT o.id FROM orders o "
             "WHERE o.session_id = ? AND o.status != 'paid' AND o.status != 'cancelled' "
@@ -299,7 +318,6 @@ def checkout(body: CheckoutIn, user=Depends(auth.require_roles("customer"))):
     for oid in ids:
         db.execute("UPDATE orders SET status = 'paid' WHERE id = ?", (oid,))
 
-    # Close the session once every order at the table is paid.
     unpaid = db.query_one(
         "SELECT COUNT(*) AS n FROM orders WHERE session_id = ? AND status != 'paid' AND status != 'cancelled'",
         (session["id"],),

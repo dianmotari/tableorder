@@ -31,15 +31,16 @@
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get('token') || '';
 let cart = {}, tableId = null, me = {}, state = null;
-let pollTimer = null, stateTimer = null, waitTimer = null;
+let pollTimer = null, stateTimer = null;
 
 function el(html){ const d=document.createElement('div'); d.innerHTML=html; return d.firstElementChild; }
+function escHtml(s){ return String(s==null?'':s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 async function readError(r){ try { const j=await r.json(); return j.detail||JSON.stringify(j); } catch(e){ try { return await r.text(); } catch(_){ return 'Request failed'; } } }
 async function api(path, method='GET', body){
   const opt={method,headers:{}}; if(body){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
   const r=await fetch(path,opt); if(!r.ok){ throw new Error(await readError(r)); } return r.status===204?null:r.json();
 }
-function stopTimers(){ [pollTimer,stateTimer,waitTimer].forEach(t=>{ if(t) clearInterval(t); }); pollTimer=stateTimer=waitTimer=null; }
+function stopTimers(){ [pollTimer,stateTimer].forEach(t=>{ if(t) clearInterval(t); }); pollTimer=stateTimer=null; }
 
 // Greeting by local time of day.
 function greeting(name){
@@ -104,7 +105,7 @@ async function afterAuth(){
   showHero();
   try {
     const j = await api('/table-session/join','POST',{table_token:token});
-    if(j.status==='pending') showWaiting(j.host_name);
+    if(j.status==='occupied') showOccupied(j.members);
     else enterTable();
   } catch(e){ $('app').innerHTML = '<div class="card">'+e.message+'</div>'; }
 }
@@ -113,16 +114,32 @@ function showHero(){
 }
 function stage(){ return $('stage') || $('app'); }
 
-function showWaiting(host){
+function showOccupied(members){
   stopTimers();
-  stage().innerHTML = `<div class="card"><h2>Waiting for the host</h2>
-    <div class="muted">Waiting for Table Host (${host||'the host'}) to let you in...</div></div>`;
-  waitTimer = setInterval(async()=>{
-    try { const s = await api('/table-session/state?token='+encodeURIComponent(token));
-      const meMember = (s.members||[]).find(m=>m.is_me);
-      if(meMember){ clearInterval(waitTimer); waitTimer=null; enterTable(); }
-    } catch(e){}
-  }, 3000);
+  const list = members.map(m=>{
+    const name = escHtml(m.full_name||m.email);
+    const emailPart = m.email ? ' (' + escHtml(m.email) + ')' : '';
+    return '<li>' + name + emailPart + '</li>';
+  }).join('');
+  stage().innerHTML = '<div class="card">'
+    + '<h2>Table Occupied</h2>'
+    + '<div class="muted">This table is currently occupied by:</div>'
+    + '<ul style="margin:8px 0">' + list + '</ul>'
+    + '<div class="row" style="margin-top:10px">'
+    + '<button class="primary" onclick="joinAnyway()">Join anyway</button>'
+    + '<button onclick="leaveTable()">Leave</button>'
+    + '</div></div>';
+}
+async function joinAnyway(){
+  try {
+    const j = await api('/table-session/join-anyway','POST',{table_token:token});
+    if(j.status==='joined') enterTable();
+    else $('app').innerHTML = '<div class="card">Could not join the table.</div>';
+  } catch(e){ $('app').innerHTML = '<div class="card">'+e.message+'</div>'; }
+}
+function leaveTable(){
+  stopTimers();
+  $('app').innerHTML = '<div class="card">You left the table. Scan a different table code to order.</div>';
 }
 
 // 4) Enter the table: menu + panels.
@@ -181,14 +198,6 @@ function nameOf(cid){ const m=(state.members||[]).find(x=>x.customer_id===cid); 
 function renderMembers(s){
   const box=$('members'); if(!box) return;
   let html='';
-  if(s.is_host && (s.pending||[]).length){
-    html += '<div class="muted">Join requests:</div>';
-    for(const p of s.pending){
-      html += `<div class="item"><span>${p.full_name||'Guest'}</span>
-        <span><button class="small primary" onclick="approve(${p.member_id},true)">Approve</button>
-        <button class="small" onclick="approve(${p.member_id},false)">Decline</button></span></div>`;
-    }
-  }
   for(const m of s.members){
     const payer = m.paid_by_customer_id===m.customer_id ? 'themselves' : nameOf(m.paid_by_customer_id);
     const toggle = m.is_me ? '' :
@@ -197,7 +206,6 @@ function renderMembers(s){
   }
   box.innerHTML = html || '<div class="muted">No members yet.</div>';
 }
-async function approve(id,ok){ try{ await api('/table-session/approve','POST',{member_id:id,approve:ok}); renderState(); }catch(e){ alert(e.message); } }
 async function payFor(cid){ try{ await api('/table-session/pay-for','POST',{target_customer_id:cid}); renderState(); }catch(e){ alert(e.message); } }
 
 function renderBill(s){
