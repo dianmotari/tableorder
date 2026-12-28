@@ -61,9 +61,9 @@ function showChange(forced){
     ${forced ? '<div class="banner">You must change your temporary password before continuing.</div>' : ''}
     <div class="card">
       <h2>${forced ? 'Change Your Password' : 'Change password'}</h2>
-      <input id="cur" type="password" placeholder="Current password" value="${forced ? lastPassword : ''}">
-      <input id="new" type="password" placeholder="New password (min 6 chars)">
-      <input id="new2" type="password" placeholder="Confirm new password">
+      <input id="cur" type="password" autocomplete="current-password" placeholder="Current password" value="${forced ? lastPassword : ''}">
+      <input id="new" type="password" autocomplete="new-password" placeholder="New password (min 6 chars)">
+      <input id="new2" type="password" autocomplete="new-password" placeholder="Confirm new password">
       <button class="primary" style="margin-top:10px" onclick="submitChange(${forced})">Update password</button>
       <div id="cerr" style="color:#ef4444"></div>
     </div>`;
@@ -112,7 +112,7 @@ async function serve(id){ const r=await fetch(`/waiter/items/${id}/served`,{meth
 async function finish(){ const r=await fetch('/waiter/finish',{method:'POST'}); if(r.ok) refresh(); else { const e=await r.json(); alert(e.detail||'Failed'); } }
 
 refresh();
-setInterval(async()=>{ if(await me()) refresh(); }, 4000);
+let waiterTimer = setInterval(async()=>{ if($('cur')) return; if(await me()) refresh(); }, 4000);
 </script>
 </body>
 </html>
