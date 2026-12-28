@@ -34,6 +34,7 @@ class ItemIn(BaseModel):
     price_kes: int
     description: str | None = None
     photo_url: str | None = None
+    image_url: str | None = None
     active: bool = True
 
 
@@ -91,7 +92,7 @@ def add_item(body: ItemIn, user=Depends(auth.require_roles("admin"))):
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             settings.DEFAULT_HOTEL_ID, body.category_id, body.name, body.description,
-            body.price_kes, body.photo_url, body.active, auth.now_iso(),
+            body.price_kes, body.image_url or body.photo_url, body.active, auth.now_iso(),
         ),
     )
     return {"id": new_id}
@@ -106,7 +107,7 @@ def edit_item(item_id: int, body: ItemIn, user=Depends(auth.require_roles("admin
         "photo_url = ?, active = ? WHERE id = ? AND hotel_id = ?",
         (
             body.category_id, body.name, body.description, body.price_kes,
-            body.photo_url, body.active, item_id, settings.DEFAULT_HOTEL_ID,
+            body.image_url or body.photo_url, body.active, item_id, settings.DEFAULT_HOTEL_ID,
         ),
     )
     return {"ok": True}

@@ -155,9 +155,22 @@ async function loadMenu(){
   const root = stage(); root.innerHTML = `<div class="hero">${greeting(me.full_name)}</div>`;
   const menuCard = el('<div class="card"><h2>Menu</h2></div>');
   for(const it of m.items){
-    menuCard.appendChild(el(`<div class="item"><div><div>${it.name}</div><div class="muted">KES ${it.price_kes}</div></div>
-      <div class="qty"><button onclick="changeQty(${it.id},-1)">−</button><span id="q-${it.id}">0</span>
-      <button onclick="changeQty(${it.id},1)">+</button></div></div>`));
+    const img = (it.image_url || it.photo_url)
+      ? `<img src="${escHtml(it.image_url || it.photo_url)}" alt="${escHtml(it.name)}" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px 8px 0 0;display:block;">`
+      : `<div style="width:100%;aspect-ratio:4/3;background:#e5e7eb;display:flex;align-items:center;justify-content:center;color:#9ca3af;border-radius:8px 8px 0 0;">No photo</div>`;
+    menuCard.appendChild(el(`<div class="menu-card" style="border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;margin-bottom:12px;">
+      ${img}
+      <div style="padding:10px;">
+        <div style="font-weight:600;">${escHtml(it.name)}</div>
+        <div class="muted">KES ${it.price_kes}</div>
+        ${it.description?`<div class="muted" style="margin-top:4px;">${escHtml(it.description)}</div>`:''}
+        <div class="qty" style="margin-top:8px;">
+          <button onclick="changeQty(${it.id},-1)">−</button>
+          <span id="q-${it.id}">0</span>
+          <button onclick="changeQty(${it.id},1)">+</button>
+          <button class="primary small" style="margin-left:auto" onclick="addToCart(${it.id})">Add</button>
+        </div>
+      </div></div>`));
   }
   root.appendChild(menuCard);
   root.appendChild(el('<div class="card"><input id="note" placeholder="Note (e.g. no onions)"></div>'));
@@ -170,6 +183,7 @@ async function loadMenu(){
     <button class="primary" onclick="sendChat()">Send</button></div></div>`));
   pollMine();
 }
+function addToCart(id){ cart[id]=Math.max(0,(cart[id]||0)+1); const s=$('q-'+id); if(s) s.textContent=cart[id]; }
 function changeQty(id,d){ cart[id]=Math.max(0,(cart[id]||0)+d); const s=$('q-'+id); if(s) s.textContent=cart[id]; }
 async function placeOrder(){
   const items=Object.entries(cart).filter(([,q])=>q>0).map(([id,q])=>({menu_item_id:+id,qty:q}));

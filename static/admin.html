@@ -339,6 +339,7 @@ async function viewMenu(){
     <div class="row">
       <input id="i-desc" placeholder="Description" style="flex:1">
       <input id="i-photo" placeholder="Photo URL (optional)">
+      <input id="i-image" placeholder="/static/images/menu/beef-burger.jpg">
     </div>
     <div class="row">
       <input type="file" id="i-file" accept="image/*">
@@ -347,10 +348,14 @@ async function viewMenu(){
       <button class="primary" onclick="addItem()">Add item</button>
     </div>
     <div id="i-err" style="color:#ef4444"></div></div>`);
-  ic.appendChild(el('<table><tr><th>Name</th><th>Category</th><th>Price</th><th>Active</th><th>Actions</th></tr>'+
+  ic.appendChild(el('<table><tr><th>Image</th><th>Name</th><th>Category</th><th>Price</th><th>Active</th><th>Actions</th></tr>'+
     items.map(it=>{
       const cat=cats.find(c=>c.id===it.category_id);
+      const img = (it.image_url||it.photo_url)
+        ? `<img src="${esc(it.image_url||it.photo_url)}" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px;">`
+        : '<span class="muted">—</span>';
       return `<tr>
+        <td>${img}</td>
         <td>${esc(it.name)}</td><td>${cat?esc(cat.name):''}</td><td>${it.price_kes}</td>
         <td>${it.active?'yes':'no'}</td>
         <td><button onclick="editItemPrompt(${it.id})">Edit</button>
@@ -382,9 +387,9 @@ async function uploadPhoto(){
 }
 async function addItem(){
   const cat=$('i-cat').value; const price=$('i-price').value.trim();
-  const body={ name:$('i-name').value.trim(), category_id:cat?parseInt(cat):null,
-    price_kes:price?parseInt(price):0, description:$('i-desc').value.trim()||null,
-    photo_url:$('i-photo').value.trim()||null, active:true };
+   const body={ name:$('i-name').value.trim(), category_id:cat?parseInt(cat):null,
+     price_kes:price?parseInt(price):0, description:$('i-desc').value.trim()||null,
+     photo_url:$('i-photo').value.trim()||null, image_url:$('i-image').value.trim()||null, active:true };
   try{ await api('/admin/menu','POST',body); viewMenu(); }
   catch(e){ $('i-err').textContent=e.message; }
 }
@@ -392,9 +397,10 @@ async function editItemPrompt(id){
   const it=window._items.find(x=>x.id===id); if(!it) return;
   const n=prompt('Name',it.name); if(n===null) return;
   const p=prompt('Price KES',it.price_kes); const d=prompt('Description',it.description||'');
-  const photo=prompt('Photo URL',it.photo_url||'');
-  const body={ name:n, category_id:it.category_id, price_kes:p?parseInt(p):0,
-    description:d||null, photo_url:photo||null, active:it.active };
+   const photo=prompt('Photo URL',it.photo_url||'');
+   const img=prompt('Image URL / path',it.image_url||it.photo_url||'');
+   const body={ name:n, category_id:it.category_id, price_kes:p?parseInt(p):0,
+     description:d||null, photo_url:photo||null, image_url:img||null, active:it.active };
   try{ await api('/admin/menu/'+id,'PATCH',body); viewMenu(); }catch(e){ alert(e.message); }
 }
 async function delItem(id){ if(!confirm('Delete (hide) this item?')) return;
