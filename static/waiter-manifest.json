@@ -1,0 +1,11 @@
+{
+  "name": "TableOrder Waiter",
+  "short_name": "Waiter",
+  "start_url": "/static/waiter.html",
+  "display": "standalone",
+  "background_color": "#1d4ed8",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    { "src": "/static/images/waiter-icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

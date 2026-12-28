@@ -19,9 +19,15 @@
   .badge { padding:2px 8px; border-radius:999px; font-size:12px; background:#e5e7eb; }
   .banner { background:#fef3c7; border:1px solid #f59e0b; padding:10px; border-radius:8px; margin-bottom:12px; }
 </style>
+  <link rel="manifest" href="/static/waiter-manifest.json">
+  <meta name="theme-color" content="#1d4ed8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="/static/images/waiter-icon.svg">
 </head>
 <body>
 <header><h1>TableOrder — Waiter</h1>
+  <button id="installBtn" style="display:none">Install Waiter App</button>
   <button onclick="showChange(false)" id="chgbtn" style="display:none">Change password</button>
   <button onclick="logout()">Log out</button>
 </header>
@@ -113,6 +119,24 @@ async function finish(){ const r=await fetch('/waiter/finish',{method:'POST'}); 
 
 refresh();
 let waiterTimer = setInterval(async()=>{ if($('cur')) return; if(await me()) refresh(); }, 4000);
+
+// PWA install
+let deferredPrompt = null;
+const installBtn = $('installBtn');
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; if(installBtn) installBtn.style.display='inline-block'; });
+if(installBtn) installBtn.addEventListener('click', async () => {
+  if(!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  installBtn.style.display='none';
+});
+window.addEventListener('appinstalled', () => { if(installBtn) installBtn.style.display='none'; });
+
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('/static/waiter-sw.js').catch(()=>{});
+}
+
 </script>
 </body>
 </html>
