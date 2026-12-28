@@ -104,12 +104,13 @@ function beep(){ try{ audioCtx=audioCtx||new (window.AudioContext||window.webkit
   o.frequency.value=880; g.gain.value=0.1; o.start(); o.stop(audioCtx.currentTime+0.15);}catch(e){} }
 
 async function viewQueue(){
-  const v=$('panel-queue'); v.innerHTML='';
+  const v=$('panel-queue');
   const b = await api('/admin/board');
   const current = new Set(b.waiting.map(w=>w.table_id));
   let hasNew=false; for(const id of current) if(!knownWaiting.has(id)) hasNew=true;
   knownWaiting=current; if(hasNew) beep();
 
+  v.innerHTML='';
   v.appendChild(el('<div class="grid"><div></div><div></div></div>'));
   const left=v.firstChild, right=v.lastChild;
 
@@ -400,6 +401,14 @@ async function delItem(id){ if(!confirm('Delete (hide) this item?')) return;
   try{ await api('/admin/menu/'+id,'DELETE'); viewMenu(); }catch(e){ alert(e.message); } }
 
 // ---------- boot + polling ----------
+let queueTimer = null;
+function startQueuePolling(){
+  if(queueTimer){ clearInterval(queueTimer); queueTimer=null; }
+  queueTimer = setInterval(()=>{ if(currentTab==='queue') viewQueue().catch(()=>{}); }, 4000);
+}
+function stopQueuePolling(){
+  if(queueTimer){ clearInterval(queueTimer); queueTimer=null; }
+}
 async function render(){
   try{
     if(currentTab==='queue') await viewQueue();
@@ -409,7 +418,7 @@ async function render(){
     else if(currentTab==='menu') await viewMenu();
   }catch(e){ /* ignore transient polling errors */ }
 }
-whoami().then(ok=>{ if(ok){ render(); setInterval(()=>{ if(currentTab==='queue') viewQueue().catch(()=>{}); },4000); } });
+whoami().then(ok=>{ if(ok){ render(); startQueuePolling(); } });
 </script>
 </body>
 </html>
