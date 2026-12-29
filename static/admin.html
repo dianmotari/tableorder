@@ -199,6 +199,7 @@ async function copyTempPw(){
   setTimeout(()=>{ const s=$('copy-status'); if(s) s.textContent=''; }, 1500);
 }
 function dismissTempPw(){ const c=$('temp-pw-card'); if(c) c.remove(); }
+async function addWaiter(){
   const btn = $('w-add'); const err = $('w-err');
   if (btn) btn.disabled = true;
   if (err) err.textContent = '';
