@@ -53,7 +53,7 @@ def test_temp_password_and_forced_change():
     _admin_login()
     w = _create_waiter()
     temp = w["temp_password"]
-    assert len(temp) == 8  # auto-generated, 8 chars
+    assert len(temp) == 4  # auto-generated, 4 chars
 
     # Login with the temp password works, and flags must_change_password.
     client.cookies.clear()

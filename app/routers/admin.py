@@ -68,7 +68,7 @@ class WaiterIn(BaseModel):
     password: str | None = None  # ignored: admin never types a password
 
 
-def _temp_password(n: int = 8) -> str:
+def _temp_password(n: int = 4) -> str:
     # URL-safe random, no confusing characters, exactly n chars.
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
     return "".join(secrets.choice(alphabet) for _ in range(n))

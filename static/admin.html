@@ -193,15 +193,32 @@ async function viewWaiters(){
       </td></tr>`).join('')+'</table>'));
   v.appendChild(card);
 }
-async function addWaiter(){
+async function copyTempPw(){
+  try { await navigator.clipboard.writeText(window._tempPw||''); $('copy-status').textContent='Copied!'; }
+  catch(e){ $('copy-status').textContent='Copy failed'; }
+  setTimeout(()=>{ const s=$('copy-status'); if(s) s.textContent=''; }, 1500);
+}
+function dismissTempPw(){ const c=$('temp-pw-card'); if(c) c.remove(); }
   const btn = $('w-add'); const err = $('w-err');
   if (btn) btn.disabled = true;
   if (err) err.textContent = '';
   try{
     const res = await api('/admin/waiters','POST',{name:$('w-name').value.trim(),email:$('w-email').value.trim()});
-    // Show the one-time temporary password prominently.
-    alert('Waiter created.\nTemporary password (shown once): ' + res.temp_password +
-          '\n\nThe waiter must change it on first login.');
+    // Show the one-time temporary password in a copyable in-page card.
+    const card = el(`<div class="card" id="temp-pw-card" style="border-left:6px solid #22c55e">
+      <h2>Waiter created: ${esc(res.email)}</h2>
+      <div class="muted">Temporary password (shown once) — copy and share with the waiter:</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+        <code id="temp-pw" style="font-size:24px;font-family:monospace;letter-spacing:4px">${esc(res.temp_password)}</code>
+        <button onclick="copyTempPw()" title="Copy">📋</button>
+      </div>
+      <div id="copy-status" class="muted" style="margin-top:6px"></div>
+      <div style="margin-top:8px"><button onclick="dismissTempPw()">Dismiss</button></div>
+    </div>`);
+    const container = $('panel-waiters');
+    const existing = $('temp-pw-card'); if(existing) existing.remove();
+    container.insertBefore(card, container.firstChild);
+    window._tempPw = res.temp_password;
     viewWaiters();
   }
   catch(e){ if (err) err.textContent = e.message; if (btn) btn.disabled = false; }
