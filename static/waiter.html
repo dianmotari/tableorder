@@ -111,11 +111,36 @@ async function refresh(){
     }
     app.appendChild(card);
   }
-  app.appendChild(el('<div class="card"><button class="primary" onclick="finish()">Finish table / I\'m available</button></div>'));
+  // Collect Cash task card when a customer requests cash later.
+  if(d.payment_state === 'awaiting_cash_collection'){
+    const total = d.total_amount || 0;
+    const card = el(`<div class="card" style="border-left:6px solid #f59e0b">
+      <h3>Collect Cash — ${d.table.name} (KES ${total})</h3>
+      <div class="muted">Customer requested to pay by cash. Collect the cash, then enter the amount received.</div>
+      <input id="cash-amount" type="number" placeholder="Amount received (KES)" style="margin-top:8px">
+      <div style="margin-top:8px"><button class="primary" onclick="collectCash()">Collect Cash</button></div>
+    </div>`);
+    app.appendChild(card);
+  }
+  if(d.payment_state === 'paid_cleared'){
+    app.appendChild(el('<div class="card" style="background:#dcfce7">Payment cleared. Table closed.</div>'));
+  }
+  const allServed = d.guests.every(g => g.orders.every(o => o.items.every(it => it.status==='served')));
+  let finishHtml = '<div class="card">';
+  if(allServed){
+    finishHtml += '<button class="primary" onclick="finishUnpaid()" style="margin-right:8px">Served — Unpaid (I\'m free)</button>'
+      + '<button class="primary" onclick="finishCash()">Served & Paid by Cash</button>';
+  } else {
+    finishHtml += '<button class="primary" onclick="finishUnpaid()">Finish table / I\'m available</button>';
+  }
+  finishHtml += '</div>';
+  app.appendChild(el(finishHtml));
   return true;
 }
 async function serve(id){ const r=await fetch(`/waiter/items/${id}/served`,{method:'POST'}); if(!r.ok){alert((await r.json()).detail);} refresh(); }
-async function finish(){ const r=await fetch('/waiter/finish',{method:'POST'}); if(r.ok) refresh(); else { const e=await r.json(); alert(e.detail||'Failed'); } }
+async function finishUnpaid(){ const r=await fetch('/waiter/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'unpaid'})}); if(r.ok) refresh(); else { const e=await r.json(); alert(e.detail||'Failed'); } }
+async function finishCash(){ const amt=prompt('Amount received (KES)'); if(amt===null) return; const r=await fetch('/waiter/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'cash',amount_received:parseInt(amt)})}); if(r.ok) refresh(); else { const e=await r.json(); alert(e.detail||'Failed'); } }
+async function collectCash(){ const amt=$('cash-amount').value; const r=await fetch('/waiter/collect-cash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount_received:parseInt(amt)})}); if(r.ok) refresh(); else { const e=await r.json(); alert(e.detail||'Failed'); } }
 
 refresh();
 let waiterTimer = setInterval(async()=>{ if($('cur')) return; if(await me()) refresh(); }, 4000);

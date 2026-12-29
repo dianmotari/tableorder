@@ -71,6 +71,15 @@ class ChangePwIn(BaseModel):
     new_password: str
 
 
+class FinishIn(BaseModel):
+    method: str = "unpaid"      # 'unpaid' | 'cash'
+    amount_received: int | None = None
+
+
+class CollectCashIn(BaseModel):
+    amount_received: int
+
+
 @router.post("/change-password")
 def change_password(body: ChangePwIn, user=Depends(auth.require_roles("waiter"))):
     row = db.query_one("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
@@ -115,7 +124,19 @@ def dashboard(user=Depends(auth.require_roles("waiter"))):
         )
         guests.setdefault(label, []).append(o)
     grouped = [{"guest": g, "orders": items} for g, items in guests.items()]
-    return {"status": w["status"], "table": table, "guests": grouped}
+    session = db.query_one(
+        "SELECT payment_state, payment_method, total_amount, cash_received, change_due "
+        "FROM table_sessions WHERE id = ?",
+        (active["session_id"],),
+    ) if active.get("session_id") else None
+    return {
+        "status": w["status"], "table": table, "guests": grouped,
+        "payment_state": session["payment_state"] if session else None,
+        "payment_method": session["payment_method"] if session else None,
+        "total_amount": session["total_amount"] if session else None,
+        "cash_received": session["cash_received"] if session else None,
+        "change_due": session["change_due"] if session else None,
+    }
 
 
 @router.post("/items/{item_id}/served")
@@ -142,8 +163,9 @@ def mark_served(item_id: int, user=Depends(auth.require_roles("waiter"))):
 
 
 @router.post("/finish")
-def finish(user=Depends(auth.require_roles("waiter"))):
-    """I'm available: close my table and free myself for the next one."""
+def finish(user=Depends(auth.require_roles("waiter")), body: FinishIn | None = None):
+    """Finish my table: mark served, either leave it unpaid or record cash paid.
+    Frees the waiter either way."""
     _require_pw_changed(user)
     w = _my_waiter(user)
     active = db.query_one(
@@ -153,5 +175,31 @@ def finish(user=Depends(auth.require_roles("waiter"))):
     )
     if not active:
         raise HTTPException(status_code=400, detail="No active table to finish")
-    queue.finish_table(active["table_id"], w["id"])
-    return {"ok": True, "status": "free"}
+    method = (body.method if body else "unpaid") or "unpaid"
+    if method not in ("unpaid", "cash"):
+        raise HTTPException(status_code=400, detail="method must be 'unpaid' or 'cash'")
+    if method == "cash" and (body is None or body.amount_received is None):
+        raise HTTPException(status_code=400, detail="amount_received is required for cash payment")
+    res = queue.finish_table(active["table_id"], w["id"], how=method,
+                             amount_received=body.amount_received if body else None)
+    return {"ok": True, "status": "free", **res}
+
+
+@router.post("/collect-cash")
+def collect_cash(user=Depends(auth.require_roles("waiter")), body: CollectCashIn | None = None):
+    """Waiter collects cash from a table: records amount received, works out the
+    change due, and becomes free once handed off."""
+    _require_pw_changed(user)
+    if body is None or body.amount_received is None:
+        raise HTTPException(status_code=400, detail="amount_received is required")
+    w = _my_waiter(user)
+    active = db.query_one(
+        "SELECT table_id FROM assignments WHERE waiter_id = ? AND ended_at IS NULL "
+        "ORDER BY id DESC LIMIT 1",
+        (w["id"],),
+    )
+    if not active:
+        raise HTTPException(status_code=403, detail="No active table")
+    res = queue.finish_table(active["table_id"], w["id"], how="cash",
+                             amount_received=body.amount_received)
+    return {"ok": True, "status": "free", **res}

@@ -342,6 +342,29 @@ def _migrate():
                 conn.cursor().execute(
                     db._translate(f"ALTER TABLE table_sessions ADD COLUMN {column} TEXT")
                 )
+    # --- Phase 5: table payment state (service vs payment split) -------------
+    # Tracks where a table is in the pay flow: unpaid -> awaiting_mpesa_check /
+    # awaiting_cash_collection / awaiting_change -> paid_cleared.
+    for column, coltype in (
+        ("payment_state", "TEXT DEFAULT 'unpaid'"),
+        ("payment_timing", "TEXT"),
+        ("payment_method", "TEXT"),
+        ("mpesa_sender_name", "TEXT"),
+        ("total_amount", "INTEGER"),
+        ("cash_received", "INTEGER"),
+        ("change_due", "INTEGER"),
+    ):
+        if not _column_exists("table_sessions", column):
+            with db.get_conn() as conn:
+                conn.cursor().execute(
+                    db._translate(f"ALTER TABLE table_sessions ADD COLUMN {column} {coltype}")
+                )
+    # Waiter daily workload for balanced (lowest-load-first) assignment.
+    if not _column_exists("waiters", "tasks_completed_today"):
+        with db.get_conn() as conn:
+            conn.cursor().execute(
+                db._translate("ALTER TABLE waiters ADD COLUMN tasks_completed_today INTEGER DEFAULT 0")
+            )
 
 
 def create_all():

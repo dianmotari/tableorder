@@ -163,6 +163,7 @@ def board(user=Depends(auth.require_roles("admin"))):
         )
     return {
         "waiting": waiting,                     # oldest first
+        "pending_payments": pending_payments(), # tables awaiting payment clearing
         "free_waiters": queue.free_waiters(),
         "waiters": db.query_all(
             "SELECT w.id, u.name, w.status FROM waiters w JOIN users u ON u.id = w.user_id "
@@ -174,6 +175,50 @@ def board(user=Depends(auth.require_roles("admin"))):
             (settings.DEFAULT_HOTEL_ID,),
         ),
     }
+
+
+def pending_payments():
+    """Table sessions whose payment still needs an admin to clear it."""
+    rows = db.query_all(
+        "SELECT s.id AS session_id, s.table_id, t.name AS table_name, s.payment_state, "
+        "s.payment_method, s.total_amount, s.cash_received, s.change_due, s.mpesa_sender_name "
+        "FROM table_sessions s JOIN tables t ON t.id = s.table_id "
+        "WHERE s.payment_state IN ('awaiting_mpesa_check', 'awaiting_cash_collection', 'awaiting_change') "
+        "AND t.active = TRUE AND t.hotel_id = ? "
+        "ORDER BY s.id",
+        (settings.DEFAULT_HOTEL_ID,),
+    )
+    return rows
+
+
+class ClearPaymentIn(BaseModel):
+    pass
+
+
+@router.post("/payments/{session_id}/clear")
+def clear_payment(session_id: int, user=Depends(auth.require_roles("admin"))):
+    """Admin clears a pending payment: marks it paid_cleared, resets the table
+    to free, and notifies the customer and waiter (they see it on their next
+    poll)."""
+    session = db.query_one(
+        "SELECT s.id, s.table_id, s.payment_state, t.name AS table_name "
+        "FROM table_sessions s JOIN tables t ON t.id = s.table_id "
+        "WHERE s.id = ? AND t.hotel_id = ? AND t.active = TRUE",
+        (session_id, settings.DEFAULT_HOTEL_ID),
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    if session["payment_state"] not in ("awaiting_mpesa_check", "awaiting_cash_collection", "awaiting_change"):
+        raise HTTPException(status_code=400, detail="This payment is not pending")
+    db.execute("UPDATE table_sessions SET payment_state = 'paid_cleared' WHERE id = ?", (session_id,))
+    db.execute("UPDATE tables SET status = 'free' WHERE id = ?", (session["table_id"],))
+    db.execute(
+        "INSERT INTO audit_log (hotel_id, actor_id, action, detail, created_at) "
+        "VALUES (?, ?, 'clear_payment', ?, ?)",
+        (settings.DEFAULT_HOTEL_ID, user["id"],
+         f"session {session_id} table {session['table_id']}", auth.now_iso()),
+    )
+    return {"ok": True, "session_id": session_id}
 
 
 class AssignIn(BaseModel):

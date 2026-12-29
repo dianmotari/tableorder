@@ -12,7 +12,7 @@ Stock/plates and the "table must be open" rule are Phase 2 - not enforced here.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from .. import auth, db
+from .. import auth, db, queue
 from ..config import settings
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -100,6 +100,15 @@ def place_order(body: OrderIn, user=Depends(auth.require_roles("customer"))):
             (order_id, line.menu_item_id, item["name"], item["price_kes"], line.qty),
         )
         total += item["price_kes"] * line.qty
+
+    # Automatically assign the table to the free waiter with the lowest daily
+    # workload (balanced assignment). If no waiter is free the table stays in
+    # the waiting queue for the admin to assign manually.
+    try:
+        queue.auto_assign_table(table["id"])
+    except Exception:
+        # Never let a failed auto-assignment break a placed order.
+        pass
 
     return {"order_id": order_id, "total_kes": total, "status": "placed"}
 

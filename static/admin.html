@@ -114,6 +114,24 @@ async function viewQueue(){
   v.appendChild(el('<div class="grid"><div></div><div></div></div>'));
   const left=v.firstChild, right=v.lastChild;
 
+  const pc=el('<div class="card"><h2>Pending Payments</h2><div id="pp"></div></div>');
+  const pp=pc.querySelector('#pp');
+  if(!b.pending_payments || !b.pending_payments.length){ pp.innerHTML='<p class="muted">No pending payments.</p>'; }
+  else {
+    for(const p of b.pending_payments){
+      const method = p.payment_method === 'mpesa' ? 'M-Pesa' : 'Cash';
+      let detail = '';
+      if(p.payment_method === 'mpesa'){ detail = 'Sender: ' + esc(p.mpesa_sender_name||''); }
+      else { detail = 'Cash received: KES ' + esc(p.cash_received||0) + ' · Change due: KES ' + esc(p.change_due||0); }
+      const row=el(`<div class="card">
+        <strong>${esc(p.table_name)}</strong> — Total KES ${esc(p.total_amount||0)} — ${method}
+        <div class="muted">${detail}</div>
+        <div style="margin-top:6px"><button class="primary" onclick="clearPayment(${p.session_id})">Clear Payment / Close Table</button></div>
+      </div>`);
+      pp.appendChild(row);
+    }
+  }
+  left.appendChild(pc);
   const qc=el('<div class="card"><h2>Waiting queue (oldest first)</h2><div id="q"></div></div>');
   left.appendChild(qc);
   const q=qc.querySelector('#q');
@@ -141,7 +159,10 @@ async function viewQueue(){
     b.tables.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.status)}</td></tr>`).join('')+'</table>'));
   right.appendChild(tc);
 }
-async function assign(tableId){
+async function clearPayment(sessionId){
+  try{ await api('/admin/payments/'+sessionId+'/clear','POST'); viewQueue(); }
+  catch(e){ alert(e.message); }
+}
   const waiterId=parseInt($('sel-'+tableId).value);
   const reason=$('reason-'+tableId).value.trim();
   if(!waiterId){ alert('No free waiter'); return; }

@@ -21,7 +21,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
-from .. import auth, db, emailer
+from .. import auth, db, emailer, queue
+from ..routers import table_session
 from ..config import settings
 
 router = APIRouter(prefix="/customer", tags=["customer"])
@@ -211,6 +212,91 @@ def me(user=Depends(auth.require_roles("customer"))):
         "full_name": (prof or {}).get("full_name"),
         "phone": (prof or {}).get("phone"),
     }
+
+
+# --- payment: when to pay and how ----------------------------------------
+class TimingIn(BaseModel):
+    timing: str  # 'after_served' | 'after_eating'
+
+
+@router.post("/payment-timing")
+def payment_timing(body: TimingIn, token: str, user=Depends(auth.require_roles("customer"))):
+    """Customer chooses when they want to pay: after being served or after eating."""
+    if body.timing not in ("after_served", "after_eating"):
+        raise HTTPException(status_code=400, detail="Timing must be 'after_served' or 'after_eating'")
+    table = table_session._table_by_token(token)
+    session = table_session._open_session(table["id"])
+    db.execute("UPDATE table_sessions SET payment_timing = ? WHERE id = ?",
+               (body.timing, session["id"]))
+    return {"ok": True, "timing": body.timing}
+
+
+class ReadyToPayIn(BaseModel):
+    method: str  # 'mpesa' | 'cash'
+    mpesa_sender_name: str | None = None
+
+
+@router.post("/ready-to-pay")
+def ready_to_pay(body: ReadyToPayIn, token: str, user=Depends(auth.require_roles("customer"))):
+    """Customer is ready to pay. M-Pesa awaits admin verification; Cash
+    auto-assigns a free waiter (lowest daily workload) to collect it."""
+    if body.method not in ("mpesa", "cash"):
+        raise HTTPException(status_code=400, detail="Method must be 'mpesa' or 'cash'")
+    table = table_session._table_by_token(token)
+    session = table_session._open_session(table["id"])
+    total = _session_total(session["id"])
+    if body.method == "mpesa":
+        sender = (body.mpesa_sender_name or "").strip() or None
+        db.execute(
+            "UPDATE table_sessions SET payment_method = 'mpesa', mpesa_sender_name = ?, "
+            "payment_state = 'awaiting_mpesa_check', total_amount = COALESCE(total_amount, ?) "
+            "WHERE id = ?",
+            (sender, total or 0, session["id"]),
+        )
+        return {"ok": True, "method": "mpesa", "payment_state": "awaiting_mpesa_check"}
+    # Cash: auto-assign the free waiter with the lowest workload to collect it.
+    queue.auto_assign_table(table["id"])
+    db.execute(
+        "UPDATE table_sessions SET payment_method = 'cash', payment_state = 'awaiting_cash_collection', "
+        "total_amount = COALESCE(total_amount, ?) WHERE id = ?",
+        (total or 0, session["id"]),
+    )
+    return {"ok": True, "method": "cash", "payment_state": "awaiting_cash_collection"}
+
+
+@router.get("/payment-status")
+def payment_status(token: str, user=Depends(auth.require_roles("customer"))):
+    """What the customer's table payment looks like right now."""
+    table = table_session._table_by_token(token)
+    session = db.query_one(
+        "SELECT id, payment_state, payment_method, mpesa_sender_name, total_amount, "
+        "cash_received, change_due FROM table_sessions WHERE table_id = ? AND status = 'open' "
+        "ORDER BY id DESC LIMIT 1",
+        (table["id"],),
+    )
+    if not session:
+        return {"payment_state": None, "cleared": False}
+    cleared = session["payment_state"] == "paid_cleared"
+    return {
+        "session_id": session["id"],
+        "payment_state": session["payment_state"],
+        "payment_method": session["payment_method"],
+        "mpesa_sender_name": session["mpesa_sender_name"],
+        "total_amount": session["total_amount"],
+        "cash_received": session["cash_received"],
+        "change_due": session["change_due"],
+        "cleared": cleared,
+    }
+
+
+def _session_total(session_id: int) -> int:
+    row = db.query_one(
+        "SELECT COALESCE(SUM(oi.price_kes * oi.qty), 0) AS total "
+        "FROM order_items oi JOIN orders o ON o.id = oi.order_id "
+        "WHERE o.session_id = ? AND o.status != 'cancelled'",
+        (session_id,),
+    )
+    return int(row["total"] or 0)
 
 
 @router.post("/logout")

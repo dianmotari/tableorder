@@ -178,6 +178,7 @@ async function loadMenu(){
   root.appendChild(el('<div class="card"><h2>Your orders</h2><div id="mine" class="muted">None yet.</div></div>'));
   root.appendChild(el('<div class="card"><h2>Table Members</h2><div id="members" class="muted">Loading...</div></div>'));
   root.appendChild(el('<div class="card"><h2>Bill / Checkout</h2><div id="bill"></div></div>'));
+  root.appendChild(el('<div class="card"><h2>Payment</h2><div id="payment"></div></div>'));
   root.appendChild(el(`<div class="card"><h2>Table Chat</h2><div id="chat" class="chat"></div>
     <div class="row" style="margin-top:8px"><input id="chat-input" placeholder="Message the table">
     <button class="primary" onclick="sendChat()">Send</button></div></div>`));
@@ -207,6 +208,7 @@ async function renderState(){
   renderMembers(s);
   renderBill(s);
   renderChat(s);
+  renderPayment();
 }
 function nameOf(cid){ const m=(state.members||[]).find(x=>x.customer_id===cid); return m?m.full_name:'Someone'; }
 function renderMembers(s){
@@ -255,6 +257,54 @@ function renderChat(s){
 async function sendChat(){
   const inp=$('chat-input'); const msg=inp.value.trim(); if(!msg) return;
   try{ await api('/table-session/chat','POST',{message:msg}); inp.value=''; renderState(); }catch(e){ alert(e.message); }
+}
+
+// 6) Payment: choose timing, then choose method and complete.
+async function setTiming(t){
+  try { await api('/customer/payment-timing?token='+encodeURIComponent(token),'POST',{timing:t}); renderPayment(); }
+  catch(e){ alert(e.message); }
+}
+async function readyToPay(method, sender){
+  try {
+    await api('/customer/ready-to-pay?token='+encodeURIComponent(token),'POST',{method:method, mpesa_sender_name: sender||null});
+    renderPayment();
+  } catch(e){ alert(e.message); }
+}
+async function renderPayment(){
+  let p; try { p = await api('/customer/payment-status?token='+encodeURIComponent(token)); } catch(e){ return; }
+  const box=$('payment'); if(!box) return;
+  if(p.cleared){
+    box.innerHTML = '<div class="banner" style="background:#dcfce7;border:1px solid #22c55e;padding:10px;border-radius:8px">Payment cleared! Thank you for dining with us.</div>';
+    return;
+  }
+  if(!p.payment_timing){
+    box.innerHTML = '<div class="muted">When would you like to pay?</div>'
+      + '<div style="margin-top:8px"><button class="primary" onclick="setTiming(\'after_served\')">Pay after being served</button>'
+      + ' <button class="primary" onclick="setTiming(\'after_eating\')">Pay after eating</button></div>';
+    return;
+  }
+  let html = '<div class="muted">Ready to pay?</div>';
+  if(p.payment_method === 'mpesa'){
+    if(p.payment_state === 'awaiting_mpesa_check'){
+      html += '<div style="margin-top:8px">Waiting for Admin to confirm M-Pesa...</div>'
+        + (p.mpesa_sender_name ? '<div class="muted">Sender: '+escHtml(p.mpesa_sender_name)+'</div>' : '');
+    } else {
+      html += '<div style="margin-top:8px"><input id="mpesa-name" placeholder="Name on the M-Pesa message"></div>'
+        + '<button class="primary" style="margin-top:8px" onclick="readyToPay(\'mpesa\', $(\'mpesa-name\').value)">Submit for Verification</button>';
+    }
+  } else if(p.payment_method === 'cash'){
+    if(p.payment_state === 'awaiting_cash_collection' || p.payment_state === 'awaiting_change'){
+      html += '<div style="margin-top:8px">A waiter has been assigned to collect your cash. Please wait.</div>';
+      if(p.cash_received){ html += '<div class="muted">Cash received: KES '+p.cash_received+' · Change due: KES '+p.change_due+'</div>'; }
+    } else {
+      html += '<button class="primary" style="margin-top:8px" onclick="readyToPay(\'cash\')">Request to Pay by Cash</button>';
+    }
+  } else {
+    html += '<div style="margin-top:8px">'
+      + '<button class="primary" onclick="readyToPay(\'mpesa\')">Pay with M-Pesa</button>'
+      + ' <button class="primary" onclick="readyToPay(\'cash\')">Pay with Cash</button></div>';
+  }
+  box.innerHTML = html;
 }
 
 // Boot
