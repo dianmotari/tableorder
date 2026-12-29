@@ -152,7 +152,7 @@ async function enterTable(){
 
 async function loadMenu(){
   const m = await (await fetch('/menu')).json();
-  const root = stage(); root.innerHTML = `<div class="hero">${greeting(me.full_name)}</div>`;
+  const root = stage(); root.innerHTML = '';
   const menuCard = el('<div class="card"><h2>Menu</h2></div>');
   for(const it of m.items){
     const img = (it.image_url || it.photo_url)
