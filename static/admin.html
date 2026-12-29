@@ -163,6 +163,7 @@ async function clearPayment(sessionId){
   try{ await api('/admin/payments/'+sessionId+'/clear','POST'); viewQueue(); }
   catch(e){ alert(e.message); }
 }
+async function assign(tableId){
   const waiterId=parseInt($('sel-'+tableId).value);
   const reason=$('reason-'+tableId).value.trim();
   if(!waiterId){ alert('No free waiter'); return; }
