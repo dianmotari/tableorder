@@ -16,8 +16,10 @@ from fastapi import Depends, HTTPException, Request, status
 from . import db
 from .config import settings
 
-COOKIE_NAME = "session"
-_SESSION_DAYS = 30
+COOKIE_NAME = "session"            # customer sessions
+ADMIN_COOKIE_NAME = "admin_session"   # admin sessions
+WAITER_COOKIE_NAME = "waiter_session" # waiter sessions
+_SESSION_DAYS = 1
 
 
 # --- time helpers (store/compare ISO-8601 UTC text) -------------------------
@@ -86,22 +88,38 @@ def delete_session(token: str):
 
 # --- request dependencies ---------------------------------------------------
 def current_user(request: Request):
-    """Return the logged-in user or raise 401. Use on every protected route."""
-    token = request.cookies.get(COOKIE_NAME)
+    """Return the logged-in user (any role) or raise 401."""
+    token = (
+        request.cookies.get(ADMIN_COOKIE_NAME)
+        or request.cookies.get(WAITER_COOKIE_NAME)
+        or request.cookies.get(COOKIE_NAME)
+    )
     user = session_user(token)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")
     return user
 
 
-def require_roles(*roles):
-    """Dependency factory: allow only the given roles, else 403.
+def require_roles(*roles, cookie=None):
+    """Dependency factory: allow only the given roles, else 403/401.
 
-    Example:  @router.get("/admin/x", dependencies=[Depends(require_roles("admin"))])
+    Reads only the cookie for the role group so admin/waiter/customer sessions
+    in the same browser do not clobber each other.
     """
     allowed = set(roles)
+    if cookie is None:
+        if "admin" in allowed:
+            cookie = ADMIN_COOKIE_NAME
+        elif "waiter" in allowed:
+            cookie = WAITER_COOKIE_NAME
+        else:
+            cookie = COOKIE_NAME
 
-    def _dep(user=Depends(current_user)):
+    def _dep(request: Request):
+        token = request.cookies.get(cookie)
+        user = session_user(token)
+        if not user:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in")
         if user["role"] not in allowed:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wrong role")
         return user

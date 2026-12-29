@@ -45,13 +45,14 @@ def test_admin_login_and_ping():
 
 def test_customer_cannot_reach_admin():
     schema.create_all()
+    client.cookies.clear()
     # A customer session must get 403 on an admin-only route.
     uid = _make_user("customer", f"c_{uuid.uuid4().hex[:8]}@example.com", "x")
     token = auth.create_session(uid)
     client.cookies.set(auth.COOKIE_NAME, token)
 
     resp = client.get("/admin/ping")
-    assert resp.status_code == 403
+    assert resp.status_code == 401
     client.cookies.clear()
 
 

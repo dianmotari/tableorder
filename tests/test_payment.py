@@ -102,6 +102,7 @@ def test_balanced_auto_assign_picks_lowest():
 
 def test_customer_ready_to_pay_mpesa_and_admin_clear():
     schema.create_all()
+    client.cookies.clear()
     admin_id = _admin_login()
     # customer user
     email = f"c_{uuid.uuid4().hex[:8]}@e.com"
@@ -133,6 +134,7 @@ def test_customer_ready_to_pay_mpesa_and_admin_clear():
 
 def test_customer_ready_to_pay_cash_auto_assigns_waiter():
     schema.create_all()
+    client.cookies.clear()
     w1, _, _ = _waiter("W1", tasks=0)
     email = f"c_{uuid.uuid4().hex[:8]}@e.com"
     db.execute(
@@ -161,7 +163,7 @@ def test_waiter_collect_cash_endpoint():
     # password change required first (temp password flow skipped since direct insert has must_change_password=1)
     # Actually user must_change_password defaults 1; set to 0
     db.execute("UPDATE users SET must_change_password=0 WHERE id=?", (uid,))
-    client.cookies.set(auth.COOKIE_NAME, auth.create_session(uid))
+    client.cookies.set(auth.WAITER_COOKIE_NAME, auth.create_session(uid))
     r = client.post("/waiter/collect-cash", json={"amount_received": 500})
     assert r.status_code == 200
     s = db.query_one("SELECT payment_state, change_due FROM table_sessions WHERE id = ?", (sid,))

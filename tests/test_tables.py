@@ -94,7 +94,7 @@ def test_non_admin_cannot_manage_tables():
 
     # A customer must not be able to add tables.
     resp = client.post("/admin/tables", json={"name": "Nope"})
-    assert resp.status_code == 403
+    assert resp.status_code == 401
     client.cookies.clear()
 
 

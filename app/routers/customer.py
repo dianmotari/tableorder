@@ -66,7 +66,7 @@ def _set_cookie(response: Response, user_id: int):
     token = auth.create_session(user_id)
     response.set_cookie(
         auth.COOKIE_NAME, token, httponly=True, samesite="lax",
-        secure=settings.COOKIE_SECURE, max_age=30 * 24 * 3600,
+        secure=settings.COOKIE_SECURE, max_age=24 * 3600,
     )
 
 

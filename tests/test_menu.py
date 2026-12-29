@@ -74,5 +74,5 @@ def test_customer_cannot_edit_menu():
     uid = db.query_one("SELECT id FROM users WHERE email = ?", (email,))["id"]
     client.cookies.clear()
     client.cookies.set(auth.COOKIE_NAME, auth.create_session(uid))
-    assert client.post("/admin/menu", json={"name": "x", "price_kes": 1}).status_code == 403
+    assert client.post("/admin/menu", json={"name": "x", "price_kes": 1}).status_code == 401
     client.cookies.clear()

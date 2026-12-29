@@ -45,15 +45,15 @@ def login(body: LoginIn, response: Response):
         raise HTTPException(status_code=401, detail="Wrong email or password")
     token = auth.create_session(user["id"])
     response.set_cookie(
-        auth.COOKIE_NAME, token, httponly=True, samesite="lax",
-        secure=settings.COOKIE_SECURE, max_age=30 * 24 * 3600,
+        auth.WAITER_COOKIE_NAME, token, httponly=True, samesite="lax",
+        secure=settings.COOKIE_SECURE, max_age=24 * 3600,
     )
     return {"ok": True, "must_change_password": bool(user["must_change_password"])}
 
 
 @router.post("/logout")
 def logout(response: Response):
-    response.delete_cookie(auth.COOKIE_NAME)
+    response.delete_cookie(auth.WAITER_COOKIE_NAME)
     return {"ok": True}
 
 

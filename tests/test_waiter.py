@@ -130,5 +130,5 @@ def test_customer_cannot_use_waiter_api():
     uid = db.query_one("SELECT id FROM users WHERE email = ?", (email,))["id"]
     client.cookies.clear()
     client.cookies.set(auth.COOKIE_NAME, auth.create_session(uid))
-    assert client.get("/waiter/dashboard").status_code == 403
+    assert client.get("/waiter/dashboard").status_code == 401
     client.cookies.clear()

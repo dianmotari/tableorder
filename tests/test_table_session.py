@@ -51,7 +51,7 @@ def _login(uid):
 
 def _login_admin(admin_uid):
     client.cookies.clear()
-    client.cookies.set(auth.COOKIE_NAME, auth.create_session(admin_uid))
+    client.cookies.set(auth.ADMIN_COOKIE_NAME, auth.create_session(admin_uid))
 
 
 def _table(name="T1"):

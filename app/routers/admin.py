@@ -33,12 +33,12 @@ def login(body: LoginIn, response: Response):
         )
     token = auth.create_session(user["id"])
     response.set_cookie(
-        auth.COOKIE_NAME,
+        auth.ADMIN_COOKIE_NAME,
         token,
         httponly=True,
         samesite="lax",
         secure=settings.COOKIE_SECURE,
-        max_age=30 * 24 * 3600,
+        max_age=24 * 3600,
     )
     return {"ok": True, "email": user["email"]}
 
@@ -46,7 +46,7 @@ def login(body: LoginIn, response: Response):
 @router.post("/logout")
 def logout(response: Response):
     # (Token is cleared client-side; server rows expire on their own.)
-    response.delete_cookie(auth.COOKIE_NAME)
+    response.delete_cookie(auth.ADMIN_COOKIE_NAME)
     return {"ok": True}
 
 
